@@ -5,4 +5,5 @@ export const routes: NavbarRoutes = [
   { title: "About", href: "/about" },
   { title: "Projects", href: "/projects" },
   { title: "Gallery", href: "/gallery" },
+  { title: "Map", href: "/map-demo" },
 ];

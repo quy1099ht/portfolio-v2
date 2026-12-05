@@ -1,0 +1,114 @@
+```markdown
+# Feature Specification: Interactive Zoom-Adaptive 3D Coordinate Map (React)
+
+## 1. Goal & User Experience
+Build a reusable React component that renders an interactive map driven strictly by pure geographic coordinate data (`lat`, `lng`, plus custom metadata).
+- **Zoom-Adaptive 2D-to-3D Transition:** When zoomed out (far view), markers and structures appear flat (2D top-down feel). As the user zooms in past a threshold, 3D extrusion height and camera pitch smoothly increase to reveal 3D elevation/depth.
+- **Full Navigation:** Users can pan, zoom, rotate, and tilt freely, as well as smoothly fly to a selected coordinate.
+- **Rich Custom Markers & Data:** Each coordinate carries arbitrary metadata (`title`, `category`, `value`, `notes`, etc.) used for dynamic styling, on-map labels, hover tooltips, and a clickable detail panel.
+
+---
+
+## 2. Tech Stack & Dependencies
+- **Framework:** React (TypeScript preferred)
+- **Visualization Engine:** `deck.gl`, `@deck.gl/react`, `@deck.gl/layers` (and `@deck.gl/geo-layers` if rendering a lightweight raster tile base layer)
+- **Constraint:** Do NOT require Google Places UI or Google's heavyweight 3D runtime; consume pure coordinate arrays/objects directly.
+
+---
+
+## 3. Data Model
+Define a strongly typed coordinate record structure that supports custom fields:
+
+```ts
+export type MarkerCategory = "active" | "warning" | "idle" | string;
+
+export interface MapCoordinateItem {
+  id: string;
+  title: string;
+  lat: number;
+  lng: number;
+  value: number; // Used for 3D extrusion height / visual weight
+  category: MarkerCategory;
+  notes?: string;
+  metadata?: Record<string, string | number | boolean>;
+}
+
+```
+
+---
+
+## 4. Functional Requirements
+
+### A. Camera & Navigation Controls
+
+1. **Controlled `viewState`:** Manage `{ longitude, latitude, zoom, pitch, bearing }` in React state.
+2. **Interactive Controller:** Enable `controller={true}` so users can:
+* Pan (left-drag / 1-finger drag)
+* Zoom (scroll wheel / pinch)
+* Tilt & Rotate (right-drag, `Ctrl` + drag, or two-finger gesture)
+
+
+3. **Programmatic Focus (`flyTo`):** Provide a helper or prop callback that smoothly transitions `viewState` (using `FlyToInterpolator`) when a coordinate is selected externally or clicked.
+
+### B. Far = 2D, Close = 3D Behavior
+
+1. **Zoom Threshold (`ZOOM_3D_START = 13`):**
+* At `zoom <= 13`: 3D extrusion multiplier is `0` (flat 2D appearance).
+* Between `zoom = 13` and `zoom = 16`: Smoothly interpolate extrusion scale from `0` up to `1` (or `1.5`).
+
+
+2. **Optional Auto-Pitch on Zoom:** Optionally couple `pitch` smoothly to zoom (e.g., `0°` when far, ramping up to `45°–55°` when zoomed in) while still allowing manual user tilt overrides.
+3. **Layer Updates:** Pass the zoom scale factor into `updateTriggers.getElevation` so GPU geometry updates smoothly during zoom.
+
+### C. Custom Markers & Multi-Layer Rendering
+
+1. **Primary 3D Layer (`ColumnLayer` or `ScatterplotLayer`/`IconLayer`):**
+* Map `[item.lng, item.lat]` to position (note `deck.gl` `[lng, lat]` order).
+* Map `item.value * zoomScale` to `getElevation`.
+* Map `item.category` to `getFillColor` using a configurable color palette.
+* Set `pickable: true` for hover and click events.
+
+
+2. **On-Map Labels (`TextLayer`):**
+* Render `item.title` positioned slightly above each marker's current 3D elevation (`[item.lng, item.lat, currentElevation + offset]`).
+* Hide or fade labels when zoomed far out to avoid clutter.
+
+
+
+### D. Hover Tooltip & Click Detail Card
+
+1. **Hover Tooltip (`onHover`):**
+* Display a lightweight floating tooltip near `(x, y)` cursor coordinates showing `title`, `category`, and `value`.
+* Set `pointerEvents: "none"` on the tooltip so it never blocks map dragging.
+
+
+2. **Selection Panel (`onClick`):**
+* Clicking a marker sets `selectedItem` in state and renders an overlay card showing full details (`title`, `notes`, `lat`/`lng`, and all `metadata` entries) with a close button.
+
+
+
+---
+
+## 5. Component API & Layout Constraints
+
+* **Props:**
+* `items: MapCoordinateItem[]`
+* `initialCenter?: { lat: number; lng: number; zoom?: number }`
+* `onSelectItem?: (item: MapCoordinateItem | null) => void`
+* `renderDetailCard?: (item: MapCoordinateItem, onClose: () => void) => React.ReactNode` (optional custom renderer slot)
+
+
+* **Container Sizing:** Wrapper `div` must enforce `position: relative`, `width: 100%`, and explicit height (default `500px` or `100%` of parent) so the WebGL canvas never collapses to `0px`.
+
+---
+
+## 6. Acceptance Criteria
+
+1. Map mounts cleanly inside an existing React page without layout collapse or console WebGL errors.
+2. Zooming out renders flat 2D markers; zooming in smoothly raises 3D columns/markers and updates label elevation in sync.
+3. Users can pan, zoom, tilt, and rotate smoothly with mouse or touch.
+4. Hovering shows a non-blocking tooltip; clicking opens a detail card displaying custom metadata fields.
+
+```
+
+```
