@@ -10,7 +10,11 @@ import {
 } from "@deck.gl/layers";
 import { MVTLayer, TileLayer } from "@deck.gl/geo-layers";
 import { FlyToInterpolator } from "@deck.gl/core";
+import { initializeSpectorJS } from "@luma.gl/webgl/debug";
 import { XIcon } from "lucide-react";
+
+// Ensure luma.gl's optional Spector hook is present without loading its script.
+initializeSpectorJS({ debugSpectorJS: false });
 
 export type MarkerCategory = "active" | "warning" | "idle" | string;
 
