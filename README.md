@@ -55,6 +55,10 @@ There are some premade themes that I have made for this portfolio inside `theme-
 2. It's important to note that [dynamic routes](https://nextjs.org/docs/pages/building-your-application/routing/dynamic-routes), identified by file or folder names in square brackets (e.g., [segmentName], [id], or [slug]), are excluded from the sitemap.xml.
 3. Update google site verification code with your own inside `/src/data/siteMetaData.mjs`. Can be created for free using your google email id at <https://search.google.com/search-console/welcome>
 
+## Microsoft Clarity
+
+Microsoft Clarity is configured with project ID `zppzkd7y4g` and loads after the page becomes interactive. To use a different Clarity project, update `clarityProjectId` in `src/pages/_app.tsx`.
+
 ## 🛠️ Development setup
 
 ### Step 1 - Install dependencies
