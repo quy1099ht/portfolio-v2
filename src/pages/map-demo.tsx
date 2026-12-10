@@ -3,9 +3,9 @@ import { NextSeo } from "next-seo";
 
 import { siteMetadata } from "@/data/siteMetaData.mjs";
 
-const InteractiveCoordinateMap = dynamic(
+const DrivingRouteDemo = dynamic(
   () =>
-    import("@/components/map/interactive-coordinate-map").then(
+    import("@/components/map/driving-route-demo").then(
       (module) => module.default,
     ),
   {
@@ -17,8 +17,8 @@ export default function MapDemoPage() {
   return (
     <>
       <NextSeo
-        title="3D Map Demo | Quy Dinh Tran"
-        description="Explore OpenStreetMap buildings and streets in central Ho Chi Minh City."
+        title="3D Driving Map Demo | Quy Dinh Tran"
+        description="Enter two coordinates and watch a truck follow a simulated driving route on a 3D map."
         canonical={`${siteMetadata.siteUrl}/map-demo`}
       />
       <section className="mx-auto mb-40 mt-6 w-full px-6 sm:mt-12 sm:px-14 md:px-20">
@@ -27,15 +27,12 @@ export default function MapDemoPage() {
             3D Map Demo
           </h1>
           <p className="mt-2 text-sm text-muted-foreground">
-            Pan, zoom, tilt, or rotate. Building tiles load for the visible area
-            as you navigate.
+            Enter start and destination coordinates to calculate and watch a
+            simulated drive. Drag to pan, scroll to zoom, and right-drag to tilt
+            or rotate the map.
           </p>
-          <div className="mt-8 h-[70vh] min-h-[500px]">
-            <InteractiveCoordinateMap
-              items={[]}
-              initialCenter={{ lat: 10.775, lng: 106.701, zoom: 15 }}
-              height="100%"
-            />
+          <div className="mt-8">
+            <DrivingRouteDemo />
           </div>
         </div>
       </section>

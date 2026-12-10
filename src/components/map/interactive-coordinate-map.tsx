@@ -1,15 +1,21 @@
 /* eslint-disable no-unused-vars */
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import DeckGL from "@deck.gl/react";
 import {
   BitmapLayer,
   ColumnLayer,
+  PathLayer,
   ScatterplotLayer,
   TextLayer,
 } from "@deck.gl/layers";
 import { MVTLayer, TileLayer } from "@deck.gl/geo-layers";
-import { FlyToInterpolator } from "@deck.gl/core";
+import {
+  FlyToInterpolator,
+  LinearInterpolator,
+  WebMercatorViewport,
+} from "@deck.gl/core";
+import { ScenegraphLayer } from "deck.gl";
 import { initializeSpectorJS } from "@luma.gl/webgl/debug";
 import { XIcon } from "lucide-react";
 
@@ -35,9 +41,27 @@ export interface InitialMapCenter {
   zoom?: number;
 }
 
+export type MapCoordinate = [number, number];
+
+export interface DrivingRouteOverlay {
+  coordinates: MapCoordinate[];
+  start: MapCoordinate;
+  end: MapCoordinate;
+}
+
+export interface MovingTruckPosition {
+  longitude: number;
+  latitude: number;
+  bearing: number;
+}
+
 export interface InteractiveCoordinateMapProps {
   items: MapCoordinateItem[];
   initialCenter?: InitialMapCenter;
+  route?: DrivingRouteOverlay | null;
+  truckPosition?: MovingTruckPosition | null;
+  followTruck?: boolean;
+  onTruckError?: (error: Error) => void;
   onSelectItem?: (item: MapCoordinateItem | null) => void;
   renderDetailCard?: (
     item: MapCoordinateItem,
@@ -53,7 +77,7 @@ interface CameraViewState {
   pitch: number;
   bearing: number;
   transitionDuration?: number;
-  transitionInterpolator?: FlyToInterpolator;
+  transitionInterpolator?: FlyToInterpolator | LinearInterpolator;
 }
 
 interface HoverInfo {
@@ -62,8 +86,18 @@ interface HoverInfo {
   item: MapCoordinateItem;
 }
 
+interface RouteEndpoint {
+  label: string;
+  position: MapCoordinate;
+  color: [number, number, number];
+}
+
 const ZOOM_3D_START = 13;
 const ZOOM_3D_END = 16;
+const FOLLOW_ZOOM_INCREMENT = 3;
+const FOLLOW_ZOOM_MAX = 19;
+const FOLLOW_ZOOM_DURATION = 1500;
+const FOLLOW_TRACKING_PITCH = 50;
 
 const CATEGORY_COLORS: Record<string, [number, number, number]> = {
   active: [45, 212, 191],
@@ -78,6 +112,10 @@ function clamp(value: number, minimum: number, maximum: number) {
 export default function InteractiveCoordinateMap({
   items,
   initialCenter = { lat: 10.8231, lng: 106.6297, zoom: 11 },
+  route = null,
+  truckPosition = null,
+  followTruck = false,
+  onTruckError,
   onSelectItem,
   renderDetailCard,
   height = 500,
@@ -93,6 +131,101 @@ export default function InteractiveCoordinateMap({
     null,
   );
   const [hoverInfo, setHoverInfo] = useState<HoverInfo | null>(null);
+  const hasStartedFollowZoom = useRef(false);
+  const followZoomTimeout = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (!route || route.coordinates.length < 2) return;
+
+    const longitudes = route.coordinates.map(([longitude]) => longitude);
+    const latitudes = route.coordinates.map(([, latitude]) => latitude);
+    const width = 1000;
+    const height = 600;
+    const viewport = new WebMercatorViewport({ width, height }).fitBounds(
+      [
+        [Math.min(...longitudes), Math.min(...latitudes)],
+        [Math.max(...longitudes), Math.max(...latitudes)],
+      ],
+      { width, height, padding: 80, maxZoom: 15 },
+    );
+
+    setViewState((current) => ({
+      ...current,
+      longitude: viewport.longitude,
+      latitude: viewport.latitude,
+      zoom: viewport.zoom,
+      pitch: clamp(
+        ((viewport.zoom - ZOOM_3D_START) / (ZOOM_3D_END - ZOOM_3D_START)) * 50,
+        0,
+        50,
+      ),
+      bearing: 0,
+      transitionDuration: 0,
+      transitionInterpolator: undefined,
+    }));
+  }, [route]);
+
+  useEffect(() => {
+    if (!followTruck) {
+      hasStartedFollowZoom.current = false;
+      if (followZoomTimeout.current !== null) {
+        window.clearTimeout(followZoomTimeout.current);
+        followZoomTimeout.current = null;
+        setViewState((current) => ({
+          ...current,
+          transitionDuration: undefined,
+          transitionInterpolator: undefined,
+        }));
+      }
+      return;
+    }
+    if (!truckPosition) return;
+
+    const shouldZoomIn = !hasStartedFollowZoom.current;
+    hasStartedFollowZoom.current = true;
+
+    setViewState((current) => ({
+      ...current,
+      longitude: truckPosition.longitude,
+      latitude: truckPosition.latitude,
+      zoom: shouldZoomIn
+        ? Math.max(
+            current.zoom,
+            Math.max(current.zoom + FOLLOW_ZOOM_INCREMENT, FOLLOW_ZOOM_MAX),
+          )
+        : current.zoom,
+      pitch: shouldZoomIn
+        ? Math.max(current.pitch, FOLLOW_TRACKING_PITCH)
+        : current.pitch,
+      bearing: truckPosition.bearing,
+      ...(shouldZoomIn
+        ? {
+            transitionDuration: FOLLOW_ZOOM_DURATION,
+            transitionInterpolator: new LinearInterpolator(["zoom", "pitch"]),
+          }
+        : {}),
+    }));
+
+    if (shouldZoomIn) {
+      followZoomTimeout.current = window.setTimeout(() => {
+        setViewState((current) => ({
+          ...current,
+          transitionDuration: undefined,
+          transitionInterpolator: undefined,
+        }));
+        followZoomTimeout.current = null;
+      }, FOLLOW_ZOOM_DURATION);
+    }
+  }, [followTruck, truckPosition]);
+
+  useEffect(
+    () => () => {
+      if (followZoomTimeout.current !== null) {
+        window.clearTimeout(followZoomTimeout.current);
+      }
+    },
+    [],
+  );
 
   const zoomScale = clamp(
     (viewState.zoom - ZOOM_3D_START) / (ZOOM_3D_END - ZOOM_3D_START),
@@ -219,10 +352,86 @@ export default function InteractiveCoordinateMap({
     return [basemapLayer, buildingsLayer, markerLayer, columnLayer, textLayer];
   }, [items, viewState.zoom, zoomScale]);
 
+  const routeLayers = useMemo(() => {
+    if (!route) return [];
+
+    const endpoints: RouteEndpoint[] = [
+      { label: "Start", position: route.start, color: [16, 185, 129] },
+      { label: "Finish", position: route.end, color: [239, 68, 68] },
+    ];
+
+    return [
+      new PathLayer<DrivingRouteOverlay>({
+        id: "driving-route",
+        data: [route],
+        getPath: (routeData) => routeData.coordinates,
+        getColor: [37, 99, 235, 255],
+        getWidth: 5,
+        widthUnits: "pixels",
+        widthMinPixels: 3,
+        capRounded: true,
+        jointRounded: true,
+        pickable: false,
+      }),
+      new ScatterplotLayer<RouteEndpoint>({
+        id: "driving-route-endpoints",
+        data: endpoints,
+        getPosition: (endpoint) => endpoint.position,
+        getFillColor: (endpoint) => endpoint.color,
+        getLineColor: [255, 255, 255, 255],
+        getRadius: 55,
+        radiusUnits: "meters",
+        lineWidthUnits: "pixels",
+        lineWidthMinPixels: 2,
+        stroked: true,
+        filled: true,
+        pickable: false,
+      }),
+      new TextLayer<RouteEndpoint>({
+        id: "driving-route-labels",
+        data: endpoints,
+        getPosition: (endpoint) => [
+          endpoint.position[0],
+          endpoint.position[1],
+          8,
+        ],
+        getText: (endpoint) => endpoint.label,
+        getSize: 13,
+        getColor: [255, 255, 255, 255],
+        getBackgroundColor: [15, 23, 42, 220],
+        background: true,
+        backgroundPadding: [4, 2],
+        sizeUnits: "pixels",
+        pickable: false,
+        billboard: true,
+      }),
+    ];
+  }, [route]);
+
+  const truckLayer = useMemo(
+    () =>
+      truckPosition
+        ? new ScenegraphLayer<MovingTruckPosition>({
+            id: "driving-truck",
+            data: [truckPosition],
+            scenegraph: "/3D%20Objects/low_poly_truck/scene.gltf",
+            getPosition: (truck) => [truck.longitude, truck.latitude, 0.5],
+            getOrientation: (truck) => [0, 180 - truck.bearing, 90],
+            getColor: [255, 255, 255, 255],
+            _lighting: "pbr",
+            sizeScale: 2,
+            pickable: false,
+            onError: onTruckError,
+          })
+        : null,
+    [onTruckError, truckPosition],
+  );
+
   return (
     <div
       className="relative w-full overflow-hidden rounded-xl border border-accent/20 bg-muted shadow-lg"
       style={{ height: typeof height === "number" ? `${height}px` : height }}
+      onContextMenu={(event) => event.preventDefault()}
     >
       <DeckGL
         controller
@@ -239,7 +448,8 @@ export default function InteractiveCoordinateMap({
 
           setViewState({
             ...next,
-            pitch: next.transitionDuration ? manualPitch : autoPitch,
+            pitch:
+              followTruck || next.transitionDuration ? manualPitch : autoPitch,
             longitude: next.longitude,
             latitude: next.latitude,
             bearing: next.bearing,
@@ -259,7 +469,11 @@ export default function InteractiveCoordinateMap({
             selectItem(item);
           }
         }}
-        layers={layers}
+        layers={[
+          ...layers,
+          ...routeLayers,
+          ...(truckLayer ? [truckLayer] : []),
+        ]}
       >
         <div className="pointer-events-none absolute inset-0" />
       </DeckGL>
