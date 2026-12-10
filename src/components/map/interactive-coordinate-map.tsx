@@ -96,7 +96,7 @@ const ZOOM_3D_START = 13;
 const ZOOM_3D_END = 16;
 const FOLLOW_ZOOM_INCREMENT = 3;
 const FOLLOW_ZOOM_MAX = 19;
-const FOLLOW_ZOOM_DURATION = 1500;
+const FOLLOW_ZOOM_DURATION = 1200;
 const FOLLOW_TRACKING_PITCH = 50;
 
 const CATEGORY_COLORS: Record<string, [number, number, number]> = {
@@ -132,6 +132,7 @@ export default function InteractiveCoordinateMap({
   );
   const [hoverInfo, setHoverInfo] = useState<HoverInfo | null>(null);
   const hasStartedFollowZoom = useRef(false);
+  const hasManualCameraHeading = useRef(false);
   const followZoomTimeout = useRef<number | null>(null);
 
   useEffect(() => {
@@ -167,7 +168,8 @@ export default function InteractiveCoordinateMap({
 
   useEffect(() => {
     if (!followTruck) {
-      hasStartedFollowZoom.current = false;
+      // hasStartedFollowZoom.current = false;
+      hasManualCameraHeading.current = false;
       if (followZoomTimeout.current !== null) {
         window.clearTimeout(followZoomTimeout.current);
         followZoomTimeout.current = null;
@@ -197,7 +199,9 @@ export default function InteractiveCoordinateMap({
       pitch: shouldZoomIn
         ? Math.max(current.pitch, FOLLOW_TRACKING_PITCH)
         : current.pitch,
-      bearing: truckPosition.bearing,
+      bearing: hasManualCameraHeading.current
+        ? current.bearing
+        : truckPosition.bearing,
       ...(shouldZoomIn
         ? {
             transitionDuration: FOLLOW_ZOOM_DURATION,
@@ -436,7 +440,15 @@ export default function InteractiveCoordinateMap({
       <DeckGL
         controller
         viewState={viewState}
-        onViewStateChange={({ viewState: nextViewState }) => {
+        onViewStateChange={({ viewState: nextViewState, interactionState }) => {
+          if (
+            followTruck &&
+            interactionState.isDragging &&
+            interactionState.isRotating
+          ) {
+            hasManualCameraHeading.current = true;
+          }
+
           const next = nextViewState as CameraViewState;
           const nextZoom = next.zoom;
           const manualPitch = next.pitch;
