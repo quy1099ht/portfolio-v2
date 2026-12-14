@@ -17,8 +17,8 @@ export default function MapDemoPage() {
   return (
     <>
       <NextSeo
-        title="3D Driving Map Demo | Quy Dinh Tran"
-        description="Enter two coordinates and watch a truck follow a simulated driving route on a 3D map."
+        title="Interactive Map Demo | Quy Dinh Tran"
+        description="Explore a sample property plotted from custom coordinates and try a simulated driving route on a 3D map."
         canonical={`${siteMetadata.siteUrl}/map-demo`}
       />
       <section className="mx-auto mb-40 mt-6 w-full px-6 sm:mt-12 sm:px-14 md:px-20">
@@ -27,9 +27,10 @@ export default function MapDemoPage() {
             3D Map Demo
           </h1>
           <p className="mt-2 text-sm text-muted-foreground">
-            Enter start and destination coordinates to calculate and watch a
-            simulated drive. Drag to pan, scroll to zoom, and right-drag to tilt
-            or rotate the map.
+            Explore custom coordinate data, click the sample house to view its
+            details, or enter start and destination coordinates to simulate a
+            drive. Drag to pan, scroll to zoom, and right-drag to tilt or
+            rotate.
           </p>
           <div className="mt-8">
             <DrivingRouteDemo />

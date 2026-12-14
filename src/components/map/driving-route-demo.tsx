@@ -6,7 +6,9 @@ import type {
   DrivingRouteOverlay,
   MapCoordinate,
   MovingTruckPosition,
+  InteractiveCoordinateMapHandle,
 } from "@/components/map/interactive-coordinate-map";
+import { houseListings } from "@/data/houseListings";
 
 interface RouteStep {
   instruction: string;
@@ -341,6 +343,7 @@ export default function DrivingRouteDemo() {
   const [isLoading, setIsLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const progressRef = useRef(0);
+  const mapRef = useRef<InteractiveCoordinateMapHandle>(null);
 
   const handleTruckError = useCallback((error: Error) => {
     setErrorMessage(`Truck model failed to load: ${error.message}`);
@@ -635,10 +638,24 @@ export default function DrivingRouteDemo() {
         </div>
       )}
 
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <p className="text-xs text-muted-foreground">
+          Click the 3D building near Binh Chanh to view the sample 200 m² house
+          listing. The same map displays your route and truck simulation.
+        </p>
+        <button
+          type="button"
+          onClick={() => mapRef.current?.focusItem("binh-chanh-garden-house")}
+          className="rounded-md border border-border px-3 py-2 text-sm font-medium text-foreground transition-colors hover:bg-muted"
+        >
+          Focus house
+        </button>
+      </div>
       <div className="h-[65vh] min-h-[500px]">
         <InteractiveCoordinateMap
-          items={[]}
-          initialCenter={{ lat: 10.775, lng: 106.701, zoom: 12 }}
+          ref={mapRef}
+          items={houseListings}
+          initialCenter={{ lat: 10.6965, lng: 106.5762, zoom: 15 }}
           route={routeOverlay}
           truckPosition={truckPosition}
           followTruck={followTruck}

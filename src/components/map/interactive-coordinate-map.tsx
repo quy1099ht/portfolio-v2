@@ -1,11 +1,21 @@
 /* eslint-disable no-unused-vars */
-import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  forwardRef,
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import type { ReactNode } from "react";
 import DeckGL from "@deck.gl/react";
 import {
   BitmapLayer,
   ColumnLayer,
+  IconLayer,
   PathLayer,
+  PolygonLayer,
   ScatterplotLayer,
   TextLayer,
 } from "@deck.gl/layers";
@@ -33,6 +43,10 @@ export interface MapCoordinateItem {
   category: MarkerCategory;
   notes?: string;
   metadata?: Record<string, string | number | boolean>;
+  landAreaSqm?: number;
+  landBoundary?: MapCoordinate[];
+  footprint?: MapCoordinate[];
+  buildingHeight?: number;
 }
 
 export interface InitialMapCenter {
@@ -70,6 +84,10 @@ export interface InteractiveCoordinateMapProps {
   height?: number | string;
 }
 
+export interface InteractiveCoordinateMapHandle {
+  focusItem: (itemId: string) => void;
+}
+
 interface CameraViewState {
   longitude: number;
   latitude: number;
@@ -105,26 +123,41 @@ const CATEGORY_COLORS: Record<string, [number, number, number]> = {
   idle: [148, 163, 184],
 };
 
+const LISTING_HOUSE_ICON = {
+  url: `data:image/svg+xml;charset=utf-8,${encodeURIComponent(
+    '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="80" viewBox="0 0 64 80"><path d="M32 3C16 3 4 15 4 30c0 20 28 47 28 47s28-27 28-47C60 15 48 3 32 3Z" fill="#ef4444" stroke="#fff" stroke-width="4"/><path d="m16 31 16-14 16 14v19H16z" fill="#fff"/><path d="M27 50V37h10v13" fill="none" stroke="#ef4444" stroke-width="3"/></svg>',
+  )}`,
+  width: 64,
+  height: 80,
+  anchorY: 78,
+};
+
 function clamp(value: number, minimum: number, maximum: number) {
   return Math.min(Math.max(value, minimum), maximum);
 }
 
-export default function InteractiveCoordinateMap({
-  items,
-  initialCenter = { lat: 10.8231, lng: 106.6297, zoom: 11 },
-  route = null,
-  truckPosition = null,
-  followTruck = false,
-  onTruckError,
-  onSelectItem,
-  renderDetailCard,
-  height = 500,
-}: InteractiveCoordinateMapProps) {
+const InteractiveCoordinateMap = forwardRef<
+  InteractiveCoordinateMapHandle,
+  InteractiveCoordinateMapProps
+>(function InteractiveCoordinateMap(
+  {
+    items,
+    initialCenter = { lat: 10.8231, lng: 106.6297, zoom: 11 },
+    route = null,
+    truckPosition = null,
+    followTruck = false,
+    onTruckError,
+    onSelectItem,
+    renderDetailCard,
+    height = 500,
+  },
+  ref,
+) {
   const [viewState, setViewState] = useState<CameraViewState>({
     longitude: initialCenter.lng,
     latitude: initialCenter.lat,
     zoom: initialCenter.zoom ?? 11,
-    pitch: 0,
+    pitch: (initialCenter.zoom ?? 11) >= ZOOM_3D_START ? 45 : 0,
     bearing: 0,
   });
   const [selectedItem, setSelectedItem] = useState<MapCoordinateItem | null>(
@@ -242,22 +275,41 @@ export default function InteractiveCoordinateMap({
     onSelectItem?.(null);
   };
 
-  const selectItem = (item: MapCoordinateItem) => {
-    setSelectedItem(item);
-    onSelectItem?.(item);
-    setViewState((current) => ({
-      ...current,
-      longitude: item.lng,
-      latitude: item.lat,
-      zoom: Math.max(current.zoom, 14),
-      pitch: 50,
-      bearing: current.bearing,
-      transitionDuration: 1000,
-      transitionInterpolator: new FlyToInterpolator(),
-    }));
-  };
+  const selectItem = useCallback(
+    (item: MapCoordinateItem) => {
+      setSelectedItem(item);
+      onSelectItem?.(item);
+      setViewState((current) => ({
+        ...current,
+        longitude: item.lng,
+        latitude: item.lat,
+        zoom: Math.max(current.zoom, 14),
+        pitch: 50,
+        bearing: current.bearing,
+        transitionDuration: 1000,
+        transitionInterpolator: new FlyToInterpolator(),
+      }));
+    },
+    [onSelectItem],
+  );
+
+  useImperativeHandle(
+    ref,
+    () => ({
+      focusItem: (itemId) => {
+        const item = items.find((candidate) => candidate.id === itemId);
+        if (item) selectItem(item);
+      },
+    }),
+    [items, selectItem],
+  );
 
   const layers = useMemo(() => {
+    const standardItems = items.filter(
+      (item) => !item.footprint && !item.landBoundary,
+    );
+    const landItems = items.filter((item) => item.landBoundary);
+    const buildingItems = items.filter((item) => item.footprint);
     const basemapLayer = new TileLayer({
       id: "openstreetmap-basemap",
       data: "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
@@ -301,9 +353,21 @@ export default function InteractiveCoordinateMap({
       },
     });
 
+    const propertyLandLayer = new PolygonLayer<MapCoordinateItem>({
+      id: "property-land-boundaries",
+      data: landItems,
+      getPolygon: (item) => item.landBoundary ?? [],
+      getFillColor: [239, 68, 68, 45],
+      getLineColor: [239, 68, 68, 255],
+      lineWidthMinPixels: 3,
+      filled: true,
+      stroked: true,
+      pickable: false,
+    });
+
     const markerLayer = new ScatterplotLayer<MapCoordinateItem>({
       id: "coordinate-markers",
-      data: items,
+      data: standardItems,
       getPosition: (item) => [item.lng, item.lat],
       getFillColor: (item) =>
         CATEGORY_COLORS[item.category] ?? CATEGORY_COLORS.active,
@@ -319,7 +383,7 @@ export default function InteractiveCoordinateMap({
 
     const columnLayer = new ColumnLayer<MapCoordinateItem>({
       id: "coordinate-columns",
-      data: items,
+      data: standardItems,
       getPosition: (item) => [item.lng, item.lat],
       getElevation: (item) => item.value * zoomScale,
       getFillColor: (item) =>
@@ -343,7 +407,7 @@ export default function InteractiveCoordinateMap({
     );
     const textLayer = new TextLayer<MapCoordinateItem>({
       id: "coordinate-labels",
-      data: items,
+      data: standardItems,
       getPosition: (item) => [item.lng, item.lat, item.value * zoomScale + 12],
       getText: (item) => item.title,
       getSize: 12,
@@ -353,7 +417,46 @@ export default function InteractiveCoordinateMap({
       billboard: true,
     });
 
-    return [basemapLayer, buildingsLayer, markerLayer, columnLayer, textLayer];
+    const customBuildingsLayer = new PolygonLayer<MapCoordinateItem>({
+      id: "custom-buildings",
+      data: buildingItems,
+      getPolygon: (item) => item.footprint ?? [],
+      getElevation: (item) => (item.buildingHeight ?? 8) * zoomScale,
+      getFillColor: [59, 130, 120, 255],
+      getLineColor: [31, 75, 70, 255],
+      lineWidthMinPixels: 1,
+      extruded: true,
+      wireframe: true,
+      pickable: true,
+      updateTriggers: {
+        getElevation: [zoomScale],
+      },
+    });
+
+    const listingHouseMarkerLayer = new IconLayer<MapCoordinateItem>({
+      id: "listing-house-marker",
+      data: buildingItems,
+      getIcon: () => LISTING_HOUSE_ICON,
+      getPosition: (item) => [
+        item.lng,
+        item.lat,
+        (item.buildingHeight ?? 8) * zoomScale + 1,
+      ],
+      getSize: 36,
+      sizeUnits: "pixels",
+      pickable: true,
+    });
+
+    return [
+      basemapLayer,
+      buildingsLayer,
+      propertyLandLayer,
+      markerLayer,
+      columnLayer,
+      textLayer,
+      customBuildingsLayer,
+      listingHouseMarkerLayer,
+    ];
   }, [items, viewState.zoom, zoomScale]);
 
   const routeLayers = useMemo(() => {
@@ -558,6 +661,14 @@ export default function InteractiveCoordinateMap({
             <div className="mt-3 text-xs text-muted-foreground">
               {selectedItem.lat.toFixed(5)}, {selectedItem.lng.toFixed(5)}
             </div>
+            {selectedItem.landAreaSqm !== undefined && (
+              <div className="mt-3 rounded-md border border-accent/30 bg-accent/10 p-2 text-sm">
+                <span className="text-muted-foreground">Land area</span>
+                <span className="ml-2 font-semibold text-foreground">
+                  {selectedItem.landAreaSqm.toLocaleString()} m²
+                </span>
+              </div>
+            )}
             {selectedItem.metadata && (
               <dl className="mt-3 grid grid-cols-2 gap-2 text-xs">
                 {Object.entries(selectedItem.metadata).map(([key, value]) => (
@@ -577,4 +688,6 @@ export default function InteractiveCoordinateMap({
         ))}
     </div>
   );
-}
+});
+
+export default InteractiveCoordinateMap;
