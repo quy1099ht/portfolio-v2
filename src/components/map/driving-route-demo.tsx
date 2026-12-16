@@ -640,8 +640,8 @@ export default function DrivingRouteDemo() {
 
       <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="text-xs text-muted-foreground">
-          Click the 3D building near Binh Chanh to view the sample 200 m² house
-          listing. The same map displays your route and truck simulation.
+          Click the 3D building to view the sample 200 m² house listing. The
+          same map displays your route and truck simulation.
         </p>
         <button
           type="button"
@@ -655,7 +655,7 @@ export default function DrivingRouteDemo() {
         <InteractiveCoordinateMap
           ref={mapRef}
           items={houseListings}
-          initialCenter={{ lat: 10.6965, lng: 106.5762, zoom: 15 }}
+          initialCenter={{ lat: 10.8072, lng: 106.8594, zoom: 15 }}
           route={routeOverlay}
           truckPosition={truckPosition}
           followTruck={followTruck}

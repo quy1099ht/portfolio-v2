@@ -13,6 +13,7 @@ import DeckGL from "@deck.gl/react";
 import {
   BitmapLayer,
   ColumnLayer,
+  GeoJsonLayer,
   IconLayer,
   PathLayer,
   PolygonLayer,
@@ -28,6 +29,7 @@ import {
 import { ScenegraphLayer } from "deck.gl";
 import { initializeSpectorJS } from "@luma.gl/webgl/debug";
 import { XIcon } from "lucide-react";
+import type { Feature, FeatureCollection } from "geojson";
 
 // Ensure luma.gl's optional Spector hook is present without loading its script.
 initializeSpectorJS({ debugSpectorJS: false });
@@ -110,6 +112,12 @@ interface RouteEndpoint {
   color: [number, number, number];
 }
 
+interface ParcelPlanningRecord {
+  objectId: string | number;
+  data: Record<string, unknown>[] | Record<string, unknown>;
+  [key: string]: unknown;
+}
+
 const ZOOM_3D_START = 13;
 const ZOOM_3D_END = 16;
 const FOLLOW_ZOOM_INCREMENT = 3;
@@ -134,6 +142,65 @@ const LISTING_HOUSE_ICON = {
 
 function clamp(value: number, minimum: number, maximum: number) {
   return Math.min(Math.max(value, minimum), maximum);
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isParcelPlanningRecord(value: unknown): value is ParcelPlanningRecord {
+  return (
+    isRecord(value) &&
+    (typeof value.objectId === "string" ||
+      typeof value.objectId === "number") &&
+    (Array.isArray(value.data)
+      ? value.data.every(isRecord)
+      : isRecord(value.data))
+  );
+}
+
+function getParcelPlanningCode(record: ParcelPlanningRecord) {
+  if (!Array.isArray(record.data)) return null;
+
+  const planTypes = record.data.map((entry) => String(entry.loaiQuyHoach));
+  if (planTypes.includes("20")) return "20";
+  if (planTypes.includes("10")) return "10";
+  return null;
+}
+
+function parseParcelPlanningData(text: string) {
+  const lines = text.split(/\r?\n/).filter((line) => line.trim().length > 0);
+  if (lines.length === 0) {
+    throw new Error("Parcel planning data contains no records.");
+  }
+
+  const records = new Map<string, ParcelPlanningRecord>();
+  lines.forEach((line, index) => {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(line);
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : "Invalid JSON syntax.";
+      throw new Error(`Invalid planning data on line ${index + 1}: ${message}`);
+    }
+
+    if (!isParcelPlanningRecord(parsed)) {
+      throw new Error(
+        `Invalid planning data record on line ${
+          index + 1
+        }: expected objectId and data.`,
+      );
+    }
+
+    const key = String(parsed.objectId);
+    if (records.has(key)) {
+      throw new Error(`Duplicate planning data objectId: ${key}.`);
+    }
+    records.set(key, parsed);
+  });
+
+  return records;
 }
 
 const InteractiveCoordinateMap = forwardRef<
@@ -164,9 +231,84 @@ const InteractiveCoordinateMap = forwardRef<
     null,
   );
   const [hoverInfo, setHoverInfo] = useState<HoverInfo | null>(null);
+  const [parcelData, setParcelData] = useState<FeatureCollection | null>(null);
+  const [parcelLoading, setParcelLoading] = useState(true);
+  const [parcelLoadError, setParcelLoadError] = useState<string | null>(null);
+  const [showParcelLayer, setShowParcelLayer] = useState(true);
+  const [parcelPlanningRecords, setParcelPlanningRecords] = useState<Map<
+    string,
+    ParcelPlanningRecord
+  > | null>(null);
+  const [planningLoading, setPlanningLoading] = useState(true);
+  const [planningLoadError, setPlanningLoadError] = useState<string | null>(
+    null,
+  );
+  const [showPlanningLayer, setShowPlanningLayer] = useState(true);
   const hasStartedFollowZoom = useRef(false);
   const hasManualCameraHeading = useRef(false);
   const followZoomTimeout = useRef<number | null>(null);
+
+  useEffect(() => {
+    const controller = new AbortController();
+
+    const loadParcelData = async () => {
+      try {
+        const response = await fetch("/geojson/parcels.geojson", {
+          signal: controller.signal,
+        });
+        if (!response.ok) {
+          throw new Error(`Parcel data request failed (${response.status}).`);
+        }
+
+        const data = (await response.json()) as FeatureCollection;
+        if (data.type !== "FeatureCollection") {
+          throw new Error("Parcel data is not a GeoJSON FeatureCollection.");
+        }
+
+        setParcelData(data);
+      } catch (error) {
+        if (controller.signal.aborted) return;
+        setParcelLoadError(
+          error instanceof Error ? error.message : "Unknown loading error.",
+        );
+      } finally {
+        if (!controller.signal.aborted) setParcelLoading(false);
+      }
+    };
+
+    void loadParcelData();
+    return () => controller.abort();
+  }, []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+
+    const loadParcelPlanningData = async () => {
+      try {
+        const response = await fetch("/geojson/results.jsonl", {
+          signal: controller.signal,
+        });
+        if (!response.ok) {
+          throw new Error(
+            `Parcel planning data request failed (${response.status}).`,
+          );
+        }
+
+        const data = await response.text();
+        setParcelPlanningRecords(parseParcelPlanningData(data));
+      } catch (error) {
+        if (controller.signal.aborted) return;
+        setPlanningLoadError(
+          error instanceof Error ? error.message : "Unknown loading error.",
+        );
+      } finally {
+        if (!controller.signal.aborted) setPlanningLoading(false);
+      }
+    };
+
+    void loadParcelPlanningData();
+    return () => controller.abort();
+  }, []);
 
   useEffect(() => {
     if (!route || route.coordinates.length < 2) return;
@@ -327,6 +469,51 @@ const InteractiveCoordinateMap = forwardRef<
       },
     });
 
+    const parcelLayer =
+      showParcelLayer && parcelData
+        ? new GeoJsonLayer({
+            id: "parcel-boundaries",
+            data: parcelData,
+            filled: true,
+            stroked: true,
+            getFillColor: [148, 163, 184, 38],
+            getLineColor: [234, 179, 8, 190],
+            lineWidthUnits: "pixels",
+            lineWidthMinPixels: 1,
+            pickable: true,
+          })
+        : null;
+
+    const parcelPlanningLayer =
+      showPlanningLayer && parcelData && parcelPlanningRecords
+        ? new GeoJsonLayer({
+            id: "parcel-planning-overlay",
+            data: parcelData.features.filter((feature) => {
+              const objectId = feature.properties?.OBJECTID;
+              if (objectId === undefined || objectId === null) return false;
+              const record = parcelPlanningRecords.get(String(objectId));
+              return (
+                record !== undefined && getParcelPlanningCode(record) !== null
+              );
+            }),
+            filled: true,
+            stroked: false,
+            getFillColor: (feature) => {
+              const objectId = feature.properties?.OBJECTID;
+              const record =
+                objectId === undefined || objectId === null
+                  ? undefined
+                  : parcelPlanningRecords.get(String(objectId));
+              const planCode = record ? getParcelPlanningCode(record) : null;
+
+              if (planCode === "20") return [168, 85, 247, 110];
+              if (planCode === "10") return [59, 130, 246, 110];
+              return [148, 163, 184, 70];
+            },
+            pickable: false,
+          })
+        : null;
+
     const buildingsLayer = new MVTLayer({
       id: "openfreemap-buildings",
       data: "https://tiles.openfreemap.org/planet",
@@ -449,6 +636,8 @@ const InteractiveCoordinateMap = forwardRef<
 
     return [
       basemapLayer,
+      ...(parcelLayer ? [parcelLayer] : []),
+      ...(parcelPlanningLayer ? [parcelPlanningLayer] : []),
       buildingsLayer,
       propertyLandLayer,
       markerLayer,
@@ -457,7 +646,15 @@ const InteractiveCoordinateMap = forwardRef<
       customBuildingsLayer,
       listingHouseMarkerLayer,
     ];
-  }, [items, viewState.zoom, zoomScale]);
+  }, [
+    items,
+    parcelData,
+    parcelPlanningRecords,
+    showParcelLayer,
+    showPlanningLayer,
+    viewState.zoom,
+    zoomScale,
+  ]);
 
   const routeLayers = useMemo(() => {
     if (!route) return [];
@@ -540,6 +737,74 @@ const InteractiveCoordinateMap = forwardRef<
       style={{ height: typeof height === "number" ? `${height}px` : height }}
       onContextMenu={(event) => event.preventDefault()}
     >
+      <div className="absolute left-3 top-3 z-20 flex max-w-[calc(100%-1.5rem)] flex-wrap items-center gap-2">
+        <button
+          type="button"
+          aria-pressed={showParcelLayer}
+          onClick={() => setShowParcelLayer((visible) => !visible)}
+          className="rounded-md border border-border bg-background/95 px-3 py-2 text-sm font-medium text-foreground shadow transition-colors hover:bg-muted"
+        >
+          {showParcelLayer ? "Hide parcels" : "Show parcels"}
+        </button>
+        <button
+          type="button"
+          aria-pressed={showPlanningLayer}
+          onClick={() => setShowPlanningLayer((visible) => !visible)}
+          className="rounded-md border border-border bg-background/95 px-3 py-2 text-sm font-medium text-foreground shadow transition-colors hover:bg-muted"
+        >
+          {showPlanningLayer ? "Hide planning" : "Show planning"}
+        </button>
+        <div
+          aria-label="Planning layer legend"
+          className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md border border-border bg-background/95 px-2 py-1.5 text-xs text-foreground shadow"
+        >
+          <span className="flex items-center gap-1">
+            <span className="h-3 w-3 rounded-sm bg-blue-500" />
+            General plan
+          </span>
+          <span className="flex items-center gap-1">
+            <span className="h-3 w-3 rounded-sm bg-purple-500" />
+            Area plan
+          </span>
+          <span className="flex items-center gap-1">
+            <span className="h-3 w-3 rounded-sm bg-slate-400" />
+            No plan data
+          </span>
+        </div>
+        {parcelLoading && (
+          <span
+            role="status"
+            className="rounded-md bg-background/95 px-2 py-1 text-xs text-muted-foreground shadow"
+          >
+            Loading parcels…
+          </span>
+        )}
+        {planningLoading && (
+          <span
+            role="status"
+            className="rounded-md bg-background/95 px-2 py-1 text-xs text-muted-foreground shadow"
+          >
+            Loading planning…
+          </span>
+        )}
+        {parcelLoadError && (
+          <span
+            role="alert"
+            className="rounded-md bg-background/95 px-2 py-1 text-xs text-destructive shadow"
+          >
+            Could not load parcels: {parcelLoadError}
+          </span>
+        )}
+        {planningLoadError && (
+          <span
+            role="alert"
+            className="rounded-md bg-background/95 px-2 py-1 text-xs text-destructive shadow"
+          >
+            Could not load planning data: {planningLoadError}
+          </span>
+        )}
+      </div>
+
       <DeckGL
         controller
         viewState={viewState}
@@ -571,6 +836,16 @@ const InteractiveCoordinateMap = forwardRef<
           });
         }}
         onHover={(info) => {
+          if (
+            info.object &&
+            typeof info.object === "object" &&
+            "type" in info.object &&
+            info.object.type === "Feature"
+          ) {
+            setHoverInfo(null);
+            return;
+          }
+
           const item = info.object as MapCoordinateItem | undefined;
           if (item) {
             setHoverInfo({ x: info.x, y: info.y, item });
@@ -579,6 +854,30 @@ const InteractiveCoordinateMap = forwardRef<
           }
         }}
         onClick={(info) => {
+          if (
+            info.object &&
+            typeof info.object === "object" &&
+            "type" in info.object &&
+            info.object.type === "Feature"
+          ) {
+            const feature = info.object as Feature;
+            console.log(
+              "Selected parcel OBJECTID:",
+              feature.properties?.OBJECTID,
+            );
+            console.log("Selected parcel feature:", feature);
+            const objectId = feature.properties?.OBJECTID;
+            const planningRecord =
+              objectId === undefined || objectId === null
+                ? undefined
+                : parcelPlanningRecords?.get(String(objectId));
+            console.log(
+              "Selected parcel planning data:",
+              planningRecord ?? "No planning data found for this parcel.",
+            );
+            return;
+          }
+
           const item = info.object as MapCoordinateItem | undefined;
           if (item) {
             selectItem(item);
